@@ -101,6 +101,34 @@ async function run() {
       const r = el.getBoundingClientRect(), d = devicePixelRatio;
       return {x: Math.round(r.x*d), y: Math.round(r.y*d), w: Math.round(r.width*d), h: Math.round(r.height*d)};
     });
+    if (process.argv.includes('--visibility-only')) {
+      const keys = [0xa2, 0xa4, 0x48], body = await box('#builtin-pet');
+      // A hidden WebView may defer its IPC reply; the native shortcut must
+      // still be able to show the window before that reply arrives.
+      await pet.evaluate(() => {
+        const original = window.__desktopPetDispatch;
+        window.__desktopPetDispatch = message => {
+          if (message.command.type === 'visibility' && !message.command.visible) {
+            window.delayedHideAck = () => window.desktopPetBridge.commandResult(message.id, {});
+            window.petSkin.visibility(false);
+          } else {
+            original(message);
+          }
+        };
+      });
+      for (const gameMode of [false,true]) {
+        if (gameMode) { await request({op:'chord'}); await mode(true); }
+        for (const visible of [false,true]) {
+          const state = await request({op:'chord', keys, body});
+          assert.equal(state.petVisible, visible, JSON.stringify({gameMode,visible,state}));
+          assert.ok(visible ? state.body.pixels[0] > 100 : state.body.pixels[0] === 0, 'pet paint');
+        }
+        await pet.evaluate(() => window.delayedHideAck());
+        console.log('Visibility round trip passed:', {gameMode});
+        await request({op:'focusGame'});
+      }
+      return;
+    }
     const before = await request({op:'sample', body:await box('#builtin-pet')});
     console.log('Before hotkey:', JSON.stringify(before));
     assert.ok(before.focused, 'game must own foreground at baseline');

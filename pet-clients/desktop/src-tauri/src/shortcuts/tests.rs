@@ -21,6 +21,15 @@ fn events(m: &mut Matcher, edges: &[i16]) -> Vec<Event> {
 }
 
 #[test]
+fn holding_modifiers_allows_two_distinct_taps_of_visibility_key() {
+    let mut m = Matcher::new(default_bindings()).unwrap();
+    assert_eq!(
+        events(&mut m, &[29, 56, 35, 35, -35, 35, -35, -56, -29]),
+        [Event::Action(VISIBILITY), Event::Action(VISIBILITY)]
+    );
+}
+
+#[test]
 fn singles_repeats_and_nonoverlapping_taps() {
     let mut m = Matcher::new(bindings(&[J], &[J, K], &[])).unwrap();
     assert_eq!(

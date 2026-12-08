@@ -577,12 +577,12 @@ async fn wait_reply(
     }
 }
 
-async fn page(app: &tauri::AppHandle, generation: &str, role: &str, command: Value) -> Reply {
-    let timeout = if command["type"] == "skin" && command["skin_assets"] == true {
-        24
-    } else {
-        15
-    };
+fn queue_page(
+    app: &tauri::AppHandle,
+    generation: &str,
+    role: &str,
+    command: Value,
+) -> Result<(String, oneshot::Receiver<Reply>), String> {
     let request = id();
     let (sender, receiver) = oneshot::channel();
     let window = {
@@ -617,6 +617,16 @@ async fn page(app: &tauri::AppHandle, generation: &str, role: &str, command: Val
             .remove(&request);
         return Err(error(e));
     }
+    Ok((request, receiver))
+}
+
+async fn page(app: &tauri::AppHandle, generation: &str, role: &str, command: Value) -> Reply {
+    let timeout = if command["type"] == "skin" && command["skin_assets"] == true {
+        24
+    } else {
+        15
+    };
+    let (request, receiver) = queue_page(app, generation, role, command)?;
     wait_reply(app, request, receiver, timeout).await
 }
 
@@ -1434,7 +1444,11 @@ async fn finish_pet_drag(
     Ok(())
 }
 
-async fn set_pet_visible(app: &tauri::AppHandle, session: &Session, visible: bool) -> Reply {
+async fn queue_pet_visibility(
+    app: &tauri::AppHandle,
+    session: &Session,
+    visible: bool,
+) -> Result<(String, oneshot::Receiver<Reply>), String> {
     let controller = app
         .state::<Shared>()
         .lock()
@@ -1446,13 +1460,12 @@ async fn set_pet_visible(app: &tauri::AppHandle, session: &Session, visible: boo
         finish_pet_drag(app, &controller).await?;
     }
     controller.set_visible(visible)?;
-    page(
+    queue_page(
         app,
         &session.generation,
         "pet",
         json!({"type":"visibility","visible":visible}),
     )
-    .await
 }
 
 async fn execute(app: &tauri::AppHandle, session: Session, nonce: &str, command: Value) -> Reply {
@@ -1526,7 +1539,11 @@ async fn execute(app: &tauri::AppHandle, session: Session, nonce: &str, command:
         "capture_screen" | "sample_screen" | "applications" => {
             session.native.execute(&command).await
         }
-        "show" | "hide" => set_pet_visible(app, &session, command["type"] == "show").await,
+        "show" | "hide" => {
+            let (request, receiver) =
+                queue_pet_visibility(app, &session, command["type"] == "show").await?;
+            wait_reply(app, request, receiver, 15).await
+        }
         "exploration_tasks"
             if command["request_id"]
                 .as_str()

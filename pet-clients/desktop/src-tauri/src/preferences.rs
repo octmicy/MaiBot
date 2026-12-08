@@ -218,7 +218,7 @@ pub(super) fn dispatch(app: AppHandle, action: String) {
                     Ok(())
                 }
                 shortcuts::VISIBILITY => {
-                    let _guard = CHANGES.lock().await;
+                    let guard = CHANGES.lock().await;
                     let pet = app.get_webview_window("pet").ok_or("桌宠尚未打开")?;
                     let session = app
                         .state::<Shared>()
@@ -227,8 +227,16 @@ pub(super) fn dispatch(app: AppHandle, action: String) {
                         .session
                         .clone()
                         .ok_or("桌宠未连接")?;
-                    crate::set_pet_visible(&app, &session, !pet.is_visible().map_err(error)?)
-                        .await?;
+                    let (request, receiver) = crate::queue_pet_visibility(
+                        &app,
+                        &session,
+                        !pet.is_visible().map_err(error)?,
+                    )
+                    .await?;
+                    // A hidden WebView may not acknowledge until shown. Only the
+                    // native change and the ordered notification need the lock.
+                    drop(guard);
+                    crate::wait_reply(&app, request, receiver, 15).await?;
                     Ok(())
                 }
                 _ => Err("未知快捷键动作".into()),

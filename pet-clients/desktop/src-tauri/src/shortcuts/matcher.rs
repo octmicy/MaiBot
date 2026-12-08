@@ -72,6 +72,20 @@ fn overlaps(a: &[u16], b: &[u16]) -> bool {
     a.iter().any(|k| b.contains(k))
 }
 
+fn chord_still_down(chord: &[u16], held: &[u16]) -> bool {
+    // Keep modifiers available across distinct taps of the action key.
+    let modifier = |key: &u16| {
+        matches!(
+            *key,
+            0x1d | 0x11d | 0x2a | 0x36 | 0x38 | 0x138 | 0x15b | 0x15c
+        )
+    };
+    let modifiers_only = chord.iter().all(modifier);
+    chord
+        .iter()
+        .any(|k| held.contains(k) && (modifiers_only || !modifier(k)))
+}
+
 impl Matcher {
     pub(crate) fn new(mut bindings: Bindings) -> Result<Self, String> {
         validate_bindings(&bindings)?;
@@ -197,13 +211,13 @@ impl Matcher {
         }
 
         self.latched
-            .retain(|&j| overlaps(&self.chords[j], &self.held));
+            .retain(|&j| chord_still_down(&self.chords[j], &self.held));
         let i = self
             .pending
             .iter()
             .position(|&j| self.chords[j].contains(&key))?;
         let action = self.pending.remove(i);
-        if overlaps(&self.chords[action], &self.held) {
+        if chord_still_down(&self.chords[action], &self.held) {
             self.latched.push(action);
         }
         Some(Event::Action(ACTIONS[action]))

@@ -13,6 +13,9 @@
     receiver(message);
   };
   window.desktopPetBridge = Object.freeze({
+    ...(navigator.platform === 'Win32' ? {
+      petMode: () => invoke('preferences_call', { method: 'pet_mode', args: [] }),
+    } : {}),
     api: Object.freeze(Object.fromEntries(methods.map(method => [method,
       (...args) => invoke('pet_call', { method, args })]))),
     login: Object.freeze(Object.fromEntries(['profile', 'fit', 'discover', 'connect', 'cancel', 'credential_status', 'forget_credentials'].map(method => [method,

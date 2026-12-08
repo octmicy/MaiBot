@@ -1,0 +1,166 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { after, before, test } = require('node:test');
+const { chromium } = require('playwright-core');
+
+const root = path.resolve(__dirname, '..');
+const url = file => pathToFileURL(path.join(root, 'web-dist', file)).href;
+let browser;
+before(async () => {
+  execFileSync(process.execPath, [path.join(__dirname, 'prepare.cjs')]);
+  browser = await chromium.launch(process.env.CHROME_PATH
+    ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });
+});
+after(() => browser?.close());
+
+async function pageFor(t, native = true, platform = 'Win32') {
+  const page = await browser.newPage({ viewport: { width: 460, height: 440 } });
+  page.setDefaultTimeout(3500);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
+  if (native) await page.addInitScript({ content: `
+    Object.defineProperty(navigator, 'platform', {value: ${JSON.stringify(platform)}});
+    window.calls = [];
+    const defaults = { gameMode: [{code: 34, label: 'G'}], visibility: [], settings: [] };
+    window.snapshot = {gameMode: false, bindings: structuredClone(defaults)};
+    window.__TAURI_INTERNALS__ = { async invoke(command, payload) {
+      window.calls.push({command, ...payload});
+      const {method, args} = payload;
+      if (command === 'pet_call') return method === 'todos' ? [] : null;
+      if (command !== 'preferences_call') throw Error(command);
+      if (method === 'get' || method === 'pet_mode')
+        return new Promise(resolve => window.resolveRead = resolve);
+      if (window.rejectNext) { const message = window.rejectNext; window.rejectNext = ''; throw Error(message); }
+      if (method === 'game_mode') snapshot.gameMode = args[0];
+      else if (method === 'bind') snapshot.bindings[args[0]] = args[1].map(code => ({code, label: 'K'}));
+      else if (method === 'reset') snapshot.bindings = structuredClone(defaults);
+      else if (!['begin_record', 'cancel_record'].includes(method)) throw Error(method);
+      return snapshot;
+    }};
+    ${fs.readFileSync(path.join(root, 'renderer/bridge.js'), 'utf8')}
+  ` });
+  return page;
+}
+
+const notify = (page, type, detail) => page.evaluate(([name, data]) =>
+  dispatchEvent(new CustomEvent(name, {detail: data})), [type, detail]);
+
+test('packaged settings: snapshots, recording, errors, cancel, clear and reset', async t => {
+  const page = await pageFor(t);
+  await page.goto(url('settings/settings.html'));
+  await page.waitForFunction(() => !!window.resolveRead);
+  await page.evaluate(() => {
+    const old = structuredClone(snapshot);
+    snapshot.gameMode = true;
+    dispatchEvent(new CustomEvent('desktop-preferences', {detail: snapshot}));
+    resolveRead(old);
+  });
+  const mode = page.getByRole('switch', {name: '游戏模式'});
+  assert.equal(await mode.isChecked(), true);
+  await mode.click();
+  assert.deepEqual(await page.evaluate(() => calls.at(-1).args), [false]);
+  const row = page.locator('[data-action="gameMode"]');
+  const control = name => row.getByRole('button', {name, exact: false});
+  const keys = [{code: 37, label: 'K'}];
+  await control('编辑').click();
+  await notify(page, 'desktop-keys', {keys: [], error: '最多三个键'});
+  assert.match(await row.innerText(), /最多三个键/);
+  assert.equal(await control('确认').isDisabled(), true);
+  await notify(page, 'desktop-keys', {keys});
+  await page.evaluate(() => window.rejectNext = '绑定冲突');
+  await control('确认').click();
+  assert.match(await row.innerText(), /绑定冲突/);
+  await control('取消').click();
+  assert.match(await row.innerText(), /G/);
+  await control('编辑').click();
+  await notify(page, 'desktop-keys', {keys});
+  await control('确认').click();
+  assert.deepEqual(await page.evaluate(() => calls.at(-1).args), ['gameMode', [37]]);
+  await control('清除').click();
+  assert.deepEqual(await page.evaluate(() => calls.at(-1).args), ['gameMode', []]);
+  await page.getByRole('button', {name: '恢复默认键位'}).click();
+  assert.match(await row.innerText(), /G/);
+  assert.deepEqual(await page.evaluate(() => calls.map(call => call.method)),
+    ['get', 'game_mode', 'begin_record', 'bind', 'cancel_record', 'begin_record', 'bind', 'bind', 'reset']);
+});
+
+test('pet: a newer event wins at startup, speech survives, draft and drag restore', async t => {
+  const page = await pageFor(t);
+  await page.goto(url('pet/index.html'));
+  await page.waitForFunction(() => !!window.resolveRead);
+  await notify(page, 'desktop-game-mode', true);
+  await page.evaluate(() => window.resolveRead(false));
+  await page.waitForFunction(() => calls.some(call => call.method === 'ready'));
+  const stage = page.locator('#stage');
+  await page.evaluate(() => {
+    window.pet.openChat();
+    window.pet.receive({type: 'notice', parts: [{kind: 'text', text: '游戏内发言'}]});
+  });
+  assert.equal(await stage.getAttribute('data-mode'), 'idle');
+  assert.equal(await page.locator('#say').innerText(), '游戏内发言');
+  await notify(page, 'desktop-game-mode', false);
+  await page.evaluate(() => window.pet.openChat());
+  const input = page.locator('#chat-input');
+  await input.fill('unsent');
+  await notify(page, 'desktop-game-mode', true);
+  assert.equal(await input.isVisible(), false);
+  assert.equal(await page.locator('#pet-lock').isVisible(), false);
+  await notify(page, 'desktop-game-mode', false);
+  await page.evaluate(() => window.pet.openChat());
+  assert.equal(await input.inputValue(), 'unsent');
+  await input.press('Escape');
+  const pet = page.locator('#pet');
+  await pet.hover();
+  await page.mouse.down();
+  await page.waitForFunction(() => calls.some(call => call.method === 'drag_begin'));
+  await notify(page, 'desktop-game-mode', true);
+  await page.waitForFunction(() => calls.some(call => call.method === 'drag_end'));
+  assert.equal(await pet.evaluate(el => el.hasPointerCapture(1)), false);
+  await page.mouse.up();
+  assert.equal(await page.evaluate(() => calls.some(call => ['clicked', 'send'].includes(call.method))), false);
+});
+
+test('browser and non-Windows pet ignore Windows game-mode events', async t => {
+  for (const native of [false, true]) {
+    const page = await pageFor(t, native, 'MacIntel');
+    await page.goto(url('pet/index.html'));
+    await notify(page, 'desktop-game-mode', true);
+    await page.evaluate(() => window.pet.openChat());
+    assert.equal(await page.locator('#chat-input').isVisible(), true);
+    assert.equal(await page.evaluate(() => window.calls?.some(call => call.command === 'preferences_call') ?? false), false);
+  }
+});
+
+test('recreated Windows pet applies saved mode before ready and keeps native paint regions', async t => {
+  const page = await pageFor(t);
+  await page.goto(url('pet/index.html'));
+  await page.waitForFunction(() => !!window.resolveRead);
+  await page.evaluate(() => window.pet.openChat());
+  assert.equal(await page.locator('#stage').getAttribute('data-mode'), 'idle');
+  assert.equal(await page.evaluate(() => calls.some(call => call.method === 'ready')), false);
+  await page.evaluate(() => window.resolveRead(true));
+  await page.waitForFunction(() => calls.some(call => call.method === 'ready'));
+  await page.evaluate(async () => {
+    await window.petSkin.install({id: 'builtin', canvas: {
+      width: 150, height: 107, anchor: [75, 107], bubble_anchor: [75, 0], hitbox: [0, 0, 150, 107],
+    }});
+    window.pet.receive({type: 'notice', parts: [{kind: 'text', text: '仍可见'}]});
+  });
+  assert.equal(await page.locator('#builtin-pet').isVisible(), true);
+  assert.equal(await page.locator('#say').isVisible(), true);
+  await page.waitForFunction(() => {
+    const regions = calls.filter(call => call.method === 'region').at(-1)?.args[0] || [];
+    return ['pet', 'say'].every(id => {
+      const box = document.getElementById(id).getBoundingClientRect();
+      const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+      return regions.some(([x, y, w, h]) => cx >= x && cy >= y && cx < x + w && cy < y + h);
+    });
+  });
+  await page.evaluate(() => window.pet.openChat());
+  assert.equal(await page.locator('#chat-input').isVisible(), false);
+});

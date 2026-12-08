@@ -17,6 +17,10 @@ use tauri::{Monitor, WebviewWindow, WindowEvent};
 use tauri::{PhysicalPosition, PhysicalSize};
 use uuid::Uuid;
 
+#[cfg(windows)]
+#[path = "game_window.rs"]
+mod game_window;
+
 const PET_WIDTH: f64 = 260.0;
 type WindowResult<T> = Result<T, String>;
 type HitRect = [f64; 5];
@@ -250,6 +254,8 @@ pub struct PetWindowController {
     state: Mutex<PetState>,
     dirty: AtomicBool,
     stopped: AtomicBool,
+    #[cfg(windows)]
+    native_visibility: AtomicBool,
 }
 
 impl PetWindowController {
@@ -295,6 +301,8 @@ impl PetWindowController {
             }),
             dirty: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
+            #[cfg(windows)]
+            native_visibility: AtomicBool::new(false),
         });
         controller.place()?;
         #[cfg(windows)]
@@ -540,6 +548,33 @@ impl PetWindowController {
         self.apply_region()?;
         // Monitor changes use the native DPI; renderer changes supply their actual CSS pixel ratio.
         Ok(())
+    }
+
+    /// Apply or remove native mouse pass-through while preserving the current
+    /// WebView2 rendering and ordinary-mode region.
+    #[cfg(windows)]
+    pub fn set_game_mode(&self, enabled: bool) -> WindowResult<()> {
+        self.active()?;
+        game_window::set_game_mode(&self.window, enabled)?;
+        if enabled {
+            self.native_visibility.store(true, Ordering::Release);
+        }
+        Ok(())
+    }
+
+    pub fn set_visible(&self, visible: bool) -> WindowResult<()> {
+        self.active()?;
+        // Tao caches visibility and rewrites extended styles on show/hide. Once
+        // this HWND uses game mode, keep one visibility owner until it closes.
+        #[cfg(windows)]
+        if self.native_visibility.load(Ordering::Acquire) {
+            return game_window::set_visible(&self.window, visible);
+        }
+        native(if visible {
+            self.window.show()
+        } else {
+            self.window.hide()
+        })
     }
 
     #[cfg(windows)]

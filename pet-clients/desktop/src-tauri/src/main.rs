@@ -3,6 +3,10 @@
 #[cfg(windows)]
 mod credentials;
 mod native;
+#[cfg(windows)]
+mod preferences;
+#[cfg(windows)]
+mod shortcuts;
 mod skin_cache;
 mod windows;
 
@@ -375,6 +379,8 @@ fn local(window: &WebviewWindow, role: &str) -> Result<(), String> {
         "login" => "/login/login.html",
         "pet" => "/pet/index.html",
         "records" => "/pet/exploration.html",
+        #[cfg(windows)]
+        "settings" => "/settings/settings.html",
         _ => return Err("未知窗口".into()),
     };
     let trusted = url.scheme() == "tauri" && url.host_str() == Some("localhost")
@@ -395,7 +401,10 @@ fn local_window(
     let path = match role {
         "login" => "login/login.html",
         "pet" => "pet/index.html",
-        _ => "pet/exploration.html",
+        "records" => "pet/exploration.html",
+        #[cfg(windows)]
+        "settings" => "settings/settings.html",
+        _ => return Err("未知窗口".into()),
     };
     let mut builder = WebviewWindowBuilder::new(app, role, WebviewUrl::App(path.into()))
         .title(title)
@@ -434,6 +443,8 @@ fn local_window(
             .resizable(false);
     } else if role == "records" {
         builder = builder.decorations(false).min_inner_size(680.0, 480.0);
+    } else if role == "settings" {
+        builder = builder.min_inner_size(360.0, 300.0);
     } else {
         builder = builder.resizable(false);
     }
@@ -459,14 +470,22 @@ fn show_login(app: &tauri::AppHandle) -> Result<(), String> {
 }
 
 async fn save_settings(app: &tauri::AppHandle) -> Result<(), String> {
+    write_settings(app, None).await
+}
+
+async fn write_settings(app: &tauri::AppHandle, preferences: Option<Value>) -> Result<(), String> {
     static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = WRITES.lock().await;
     let (path, content) = {
         let state = app.state::<Shared>();
         let state = state.lock().unwrap();
+        let mut snapshot = state.settings.clone();
+        if let Some(value) = &preferences {
+            snapshot["desktopPreferences"] = value.clone();
+        }
         (
             state.directory.join("settings.json"),
-            serde_json::to_vec_pretty(&state.settings).map_err(error)?,
+            serde_json::to_vec_pretty(&snapshot).map_err(error)?,
         )
     };
     // 写盘放到线程池；所有设置写入由一个异步锁串行化，避免拖动与切换同时覆盖临时文件。
@@ -476,7 +495,11 @@ async fn save_settings(app: &tauri::AppHandle) -> Result<(), String> {
         std::fs::rename(temp, path).map_err(error)
     })
     .await
-    .map_err(error)?
+    .map_err(error)??;
+    if let Some(value) = preferences {
+        app.state::<Shared>().lock().unwrap().settings["desktopPreferences"] = value;
+    }
+    Ok(())
 }
 
 fn transport_eval(app: &tauri::AppHandle, method: &str, args: Value) -> Result<(), String> {
@@ -909,8 +932,14 @@ async fn connect(app: &tauri::AppHandle, input: Value) -> Reply {
     let _change = ConnectionChange(app.clone());
     let result = async {
         save_settings(app).await?;
+        #[cfg(windows)]
+        let _preferences = preferences::CHANGES.lock().await;
         let window = local_window(app, "pet", &format!("麦麦 · {name}"), 260.0, 900.0)?;
         let controller = PetWindowController::new(window.clone(), anchor)?;
+        #[cfg(windows)]
+        if preferences::game_mode(app)? {
+            controller.set_game_mode(true)?;
+        }
         app.state::<Shared>().lock().unwrap().pet = Some(controller);
         let handle = app.clone();
         window.on_window_event(move |event| {
@@ -920,7 +949,7 @@ async fn connect(app: &tauri::AppHandle, input: Value) -> Reply {
                 handle.exit(0);
             }
         });
-        window.show().map_err(error)?;
+        show_pet(app)?;
         if let Some(login) = app.get_webview_window("login") {
             login.destroy().map_err(error)?;
         }
@@ -1291,12 +1320,7 @@ async fn pet_call(window: WebviewWindow, method: String, args: Vec<Value>) -> Re
             Ok(Value::Null)
         }
         "drag_end" => {
-            if let Some(end) = controller.drag_end()? {
-                app.state::<Shared>().lock().unwrap().settings["clients"][&session.key]["anchor"] =
-                    serde_json::to_value(end.anchor).map_err(error)?;
-                save_settings(app).await?;
-                send_event(app, end.event)?;
-            }
+            finish_pet_drag(app, &controller).await?;
             Ok(Value::Null)
         }
         "clicked" => send_event(app, json!({"type":"clicked"})),
@@ -1361,6 +1385,74 @@ async fn page_open_external(window: WebviewWindow, value: String) -> Result<(), 
     tauri::async_runtime::spawn_blocking(move || open::that_detached(value).map_err(error))
         .await
         .map_err(error)?
+}
+
+fn show_pet(app: &tauri::AppHandle) -> Result<(), String> {
+    let controller = app
+        .state::<Shared>()
+        .lock()
+        .unwrap()
+        .pet
+        .clone()
+        .ok_or("桌宠窗口未就绪")?;
+    controller.set_visible(true)
+}
+
+async fn finish_pet_drag(
+    app: &tauri::AppHandle,
+    controller: &PetWindowController,
+) -> Result<(), String> {
+    if let Some(end) = controller.drag_end()? {
+        let generation = {
+            let state = app.state::<Shared>();
+            let mut state = state.lock().unwrap();
+            let session = state.session.clone().ok_or("桌宠未连接")?;
+            if !state
+                .pet
+                .as_ref()
+                .is_some_and(|pet| std::ptr::eq(pet.as_ref(), controller))
+            {
+                return Err("桌宠窗口已切换".into());
+            }
+            state.settings["clients"][&session.key]["anchor"] =
+                serde_json::to_value(end.anchor).map_err(error)?;
+            session.generation
+        };
+        save_settings(app).await?;
+        if !app
+            .state::<Shared>()
+            .lock()
+            .unwrap()
+            .session
+            .as_ref()
+            .is_some_and(|s| s.generation == generation)
+        {
+            return Err("桌宠连接已变化，取消旧指令".into());
+        }
+        send_event(app, end.event)?;
+    }
+    Ok(())
+}
+
+async fn set_pet_visible(app: &tauri::AppHandle, session: &Session, visible: bool) -> Reply {
+    let controller = app
+        .state::<Shared>()
+        .lock()
+        .unwrap()
+        .pet
+        .clone()
+        .ok_or("桌宠已关闭")?;
+    if !visible {
+        finish_pet_drag(app, &controller).await?;
+    }
+    controller.set_visible(visible)?;
+    page(
+        app,
+        &session.generation,
+        "pet",
+        json!({"type":"visibility","visible":visible}),
+    )
+    .await
 }
 
 async fn execute(app: &tauri::AppHandle, session: Session, nonce: &str, command: Value) -> Reply {
@@ -1434,53 +1526,7 @@ async fn execute(app: &tauri::AppHandle, session: Session, nonce: &str, command:
         "capture_screen" | "sample_screen" | "applications" => {
             session.native.execute(&command).await
         }
-        "show" => {
-            app.get_webview_window("pet")
-                .ok_or("桌宠已关闭")?
-                .show()
-                .map_err(error)?;
-            page(
-                app,
-                &session.generation,
-                "pet",
-                json!({"type":"visibility","visible":true}),
-            )
-            .await
-        }
-        "hide" => {
-            let window = app.get_webview_window("pet").ok_or("桌宠已关闭")?;
-            let controller = app
-                .state::<Shared>()
-                .lock()
-                .unwrap()
-                .pet
-                .clone()
-                .ok_or("桌宠已关闭")?;
-            if let Some(end) = controller.drag_end()? {
-                app.state::<Shared>().lock().unwrap().settings["clients"][&session.key]["anchor"] =
-                    serde_json::to_value(end.anchor).map_err(error)?;
-                save_settings(app).await?;
-                if !app
-                    .state::<Shared>()
-                    .lock()
-                    .unwrap()
-                    .session
-                    .as_ref()
-                    .is_some_and(|value| value.generation == session.generation)
-                {
-                    return Err("桌宠连接已变化，取消旧指令".into());
-                }
-                send_event(app, end.event)?;
-            }
-            window.hide().map_err(error)?;
-            page(
-                app,
-                &session.generation,
-                "pet",
-                json!({"type":"visibility","visible":false}),
-            )
-            .await
-        }
+        "show" | "hide" => set_pet_visible(app, &session, command["type"] == "show").await,
         "exploration_tasks"
             if command["request_id"]
                 .as_str()
@@ -1492,33 +1538,16 @@ async fn execute(app: &tauri::AppHandle, session: Session, nonce: &str, command:
                 Ok(json!({}))
             }
         }
-        "history"
-        | "skin_loading"
-        | "animation"
-        | "reply"
-        | "notice"
-        | "thinking_caption"
-        | "thinking"
-        | "idle"
-        | "failed"
-        | "accepted"
-        | "buttons"
-        | "button_result"
-        | "screen_state"
-        | "exploration_state"
-        | "exploration_result"
-        | "exploration_tasks"
+        "history" | "skin_loading" | "animation" | "reply" | "notice" | "thinking_caption"
+        | "thinking" | "idle" | "failed" | "accepted" | "buttons" | "button_result"
+        | "screen_state" | "exploration_state" | "exploration_result" | "exploration_tasks"
         | "todo_refresh" => page(app, &session.generation, "pet", command).await,
         _ => Err("不支持的服务器指令".into()),
     }
 }
 
 #[tauri::command]
-async fn transport_message(
-    window: WebviewWindow,
-    nonce: String,
-    payload: Value,
-) -> Reply {
+async fn transport_message(window: WebviewWindow, nonce: String, payload: Value) -> Reply {
     let auth = authenticated_window(&window, &nonce)?;
     if payload.to_string().len() > 65 * 1024 * 1024 {
         return Err("传输消息过大".into());
@@ -1546,7 +1575,8 @@ async fn transport_message(
         #[cfg(windows)]
         "token_verified" => {
             if let Some(credentials) = &auth.credentials {
-                let requires_custom_token = payload["requires_custom_token"].as_bool() == Some(true);
+                let requires_custom_token =
+                    payload["requires_custom_token"].as_bool() == Some(true);
                 credentials
                     .webui
                     .lock()
@@ -1574,7 +1604,9 @@ async fn transport_message(
             #[cfg(windows)]
             if let Some(credentials) = &current.credentials {
                 let attempt = credentials.webui.lock().unwrap();
-                return Ok(json!({"tryToken":attempt.can_deliver(),"forceToken":!attempt.allows_authenticated()}));
+                return Ok(
+                    json!({"tryToken":attempt.can_deliver(),"forceToken":!attempt.allows_authenticated()}),
+                );
             }
             return Ok(json!({"tryToken":false,"forceToken":false}));
         }
@@ -1849,6 +1881,8 @@ fn main() {
             pet_call,
             page_result,
             page_open_external,
+            #[cfg(windows)]
+            preferences::preferences_call,
             transport_message
         ])
         .setup(|app| {
@@ -1882,12 +1916,19 @@ fn main() {
                 records: None,
                 pending: HashMap::new(),
             }));
+            show_login(app.handle()).map_err(std::io::Error::other)?;
             use tauri::menu::{Menu, MenuItem};
             let show = MenuItem::with_id(app, "show", "显示桌宠", true, None::<&str>)?;
             let change =
                 MenuItem::with_id(app, "change", "更换连接 / 屏幕授权", true, None::<&str>)?;
             let auth = MenuItem::with_id(app, "auth", "打开 WebUI 登录", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+            #[cfg(windows)]
+            let menu = {
+                let (settings, game_mode) = preferences::install(app)?;
+                Menu::with_items(app, &[&show, &settings, &game_mode, &change, &auth, &quit])?
+            };
+            #[cfg(not(windows))]
             let menu = Menu::with_items(app, &[&show, &change, &auth, &quit])?;
             tauri::tray::TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
@@ -1895,6 +1936,11 @@ fn main() {
                 .tooltip("MaiBot 桌宠")
                 .on_menu_event(|app, event| {
                     let result = match event.id.as_ref() {
+                        #[cfg(windows)]
+                        action @ ("settings" | "gameMode") => {
+                            preferences::dispatch(app.clone(), action.to_owned());
+                            Ok(())
+                        }
                         "change" => change_connection(app),
                         "quit" => {
                             app.exit(0);
@@ -1915,8 +1961,8 @@ fn main() {
                             }
                         }
                         _ => {
-                            if let Some(window) = app.get_webview_window("pet") {
-                                window.show().map_err(error)
+                            if app.get_webview_window("pet").is_some() {
+                                show_pet(app)
                             } else {
                                 show_login(app)
                             }
@@ -1927,7 +1973,6 @@ fn main() {
                     }
                 })
                 .build(app)?;
-            show_login(app.handle()).map_err(std::io::Error::other)?;
             Ok(())
         })
         .run(tauri::generate_context!())

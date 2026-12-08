@@ -96,6 +96,7 @@
   #pet-lock .locked-icon { display: none; }
   #pet-lock[aria-pressed="true"] .locked-icon { display: inline; }
   #pet-lock[aria-pressed="true"] .unlocked-icon { display: none; }
+  #stage[data-game-mode] #pet-lock { display: none; }
   /* 叶子摆动和跳跃会超出 SVG 视口，允许绘制到外层预留的动画区域。 */
   #builtin-pet { overflow: visible; }
 
@@ -773,6 +774,7 @@
     modeRegionFrame = requestAnimationFrame(frame);
   }
   function setMode(mode, fromChatHotkey = false) {
+    if (stage.hasAttribute("data-game-mode") && mode !== "idle") return;
     if (locked && mode !== "idle" && !fromChatHotkey) return;
     if (stage.dataset.mode === mode) return;
     const fromBubble = mode === "chat" && say.classList.contains("show") ? say.getBoundingClientRect() : null;
@@ -859,9 +861,9 @@
     dragChain = dragChain.then(step).catch((error) => console.error(error));
   }
   pet.addEventListener("pointerdown", (event) => {
-    if (locked || event.button !== 0 || !api) return;
+    if (stage.inert || locked || event.button !== 0 || !api) return;
     pet.setPointerCapture(event.pointerId);
-    drag = { sx: event.screenX, sy: event.screenY, moved: false };
+    drag = { pointerId: event.pointerId, sx: event.screenX, sy: event.screenY, moved: false };
     queueDrag(() => api.drag_begin());
   });
   pet.addEventListener("pointermove", (event) => {
@@ -1947,8 +1949,38 @@
     }, { once: true });
   }
 
+  // Native Windows still needs the normal skin/speech rectangles for painting.
+  // Inert only suppresses page interaction; the host handles window click-through.
+  function applyGameMode(enabled) {
+    if (typeof enabled !== "boolean") throw new TypeError("无效的桌宠游戏模式");
+    if (enabled) {
+      const pointerId = drag?.pointerId;
+      cancelDrag();
+      if (pointerId !== undefined && pet.hasPointerCapture(pointerId)) pet.releasePointerCapture(pointerId);
+      setMode("idle");
+      if (stage.contains(document.activeElement)) document.activeElement.blur();
+    }
+    stage.toggleAttribute("data-game-mode", enabled);
+    stage.inert = enabled;
+    updateRegion();
+  }
+  let loadGameMode;
+  if (window.desktopPetBridge?.petMode) {
+    let receivedEvent = false;
+    window.addEventListener("desktop-game-mode", ({detail}) => {
+      receivedEvent = true;
+      applyGameMode(detail);
+    });
+    // A recreated window must not open a panel while awaiting saved preferences.
+    applyGameMode(true);
+    loadGameMode = async () => {
+      const initial = await window.desktopPetBridge.petMode();
+      if (!receivedEvent) applyGameMode(initial);
+    };
+  }
   window.addEventListener("pywebviewready", async () => {
     api = window.pywebview.api;
+    if (loadGameMode) await loadGameMode();
     await api.fit(devicePixelRatio, petViewportHeight);
     watchScale();
     const observer = new ResizeObserver(() => {

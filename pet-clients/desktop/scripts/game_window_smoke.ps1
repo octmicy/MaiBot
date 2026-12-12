@@ -220,11 +220,17 @@ if ($GameDirectory) {
                 [DesktopPetNativeSmoke]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
                 try {
                     Pump 60
-                    for ($i=1; $i -le 12; $i++) {
+                    $moves = 0
+                    $rect = [DesktopPetNativeSmoke+RECT]::new()
+                    [void][DesktopPetNativeSmoke]::GetWindowRect($pet,[ref]$rect)
+                    for ($i=1; $i -le 48; $i++) {
                         [void][DesktopPetNativeSmoke]::SetCursorPos(
-                            $x + ($work.Left + $body.Width * .6 - $x) * $i / 12,
-                            $y + ($work.Top + $body.Height * .8 - $y) * $i / 12)
-                        Pump 35
+                            $x + ($work.Left + $body.Width * .6 - $x) * $i / 48,
+                            $y + ($work.Top + $body.Height * .8 - $y) * $i / 48)
+                        Pump 10
+                        $left = $rect.Left
+                        [void][DesktopPetNativeSmoke]::GetWindowRect($pet,[ref]$rect)
+                        if ($rect.Left -ne $left) { $moves++ }
                     }
                 } finally { [DesktopPetNativeSmoke]::mouse_event(4,0,0,0,[UIntPtr]::Zero) }
                 Pump 150
@@ -234,6 +240,7 @@ if ($GameDirectory) {
             $result = @{focused=(Focused); game=$form.Handle.ToInt64(); pet=$pet.ToInt64();
                 petVisible=[DesktopPetNativeSmoke]::IsWindowVisible($pet);
                 exStyle=('0x{0:X}' -f [DesktopPetNativeSmoke]::GetWindowLongPtr($pet,-20).ToInt64())}
+            if ($cmd.op -eq 'dragPanel') { $result.moves = $moves }
             if ($cmd.op -eq 'windows') {
                 $fg = [DesktopPetNativeSmoke]::GetForegroundWindow()
                 $result.foregroundProcess=(Get-Process -Id (Get-WindowProcessId $fg)).ProcessName

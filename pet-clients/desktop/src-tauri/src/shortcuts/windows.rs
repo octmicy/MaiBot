@@ -151,6 +151,12 @@ impl ShortcutService {
     pub fn rebind(&self, bindings: Bindings) -> Result<(), String> {
         self.update(|m| m.rebind(bindings))
     }
+    pub fn set_panel_open(&self, open: bool) -> Result<(), String> {
+        self.update(|m| {
+            m.set_panel_open(open);
+            Ok(())
+        })
+    }
     pub fn begin_recording(&self) -> Result<(), String> {
         self.update(|m| {
             m.begin_recording();

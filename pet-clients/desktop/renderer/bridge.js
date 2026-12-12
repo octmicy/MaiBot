@@ -16,6 +16,7 @@
     ...(navigator.platform === 'Win32' ? {
       petMode: () => invoke('preferences_call', { method: 'pet_mode', args: [] }),
       panelInput: active => invoke('preferences_call', {method: 'panel_input', args: [active]}),
+      panelOpen: open => invoke('preferences_call', {method: 'panel_open', args: [open]}),
     } : {}),
     api: Object.freeze(Object.fromEntries(methods.map(method => [method,
       (...args) => invoke('pet_call', { method, args })]))),

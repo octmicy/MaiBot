@@ -508,6 +508,7 @@
   #stage[data-side] .bubble, #stage[data-side] .pet-menu {
     max-height: var(--panel-space); overflow-y: auto; scrollbar-width: thin;
   }
+  #stage[data-side] .pet-menu { padding-block: 4px 6px; }
   #stage[data-side] #chat { max-height: min(var(--chat-max-height, 196px), var(--panel-space)); }
   #stage[data-side] #explore { max-height: min(650px, var(--panel-space)); }
   #stage[data-side] #plugin-panel { max-height: min(520px, var(--panel-space)); }
@@ -831,12 +832,12 @@
     }
     modeRegionFrame = requestAnimationFrame(frame);
   }
-  let releasePanel;
+  let panelModeChanged;
   function setMode(mode, fromHotkey = false) {
     if (stage.inert && mode !== "idle") return;
     if (locked && mode !== "idle" && !fromHotkey) return;
-    if (mode === 'idle') releasePanel?.();
     if (stage.dataset.mode === mode) return;
+    panelModeChanged?.(mode);
     const fromBubble = mode === "chat" && say.classList.contains("show") ? say.getBoundingClientRect() : null;
     modeAnimation?.cancel();
     modeAnimation = null;
@@ -2036,7 +2037,7 @@
   }
   let loadGameMode;
   if (window.desktopPetBridge?.petMode) {
-    releasePanel = window.installPetPanels({
+    panelModeChanged = window.installPetPanels({
       stage,
       reposition() {
         sizeTodoList();

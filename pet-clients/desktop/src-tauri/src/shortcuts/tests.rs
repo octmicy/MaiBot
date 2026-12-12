@@ -21,6 +21,30 @@ fn events(m: &mut Matcher, edges: &[i16]) -> Vec<Event> {
 }
 
 #[test]
+fn panel_typing_protects_text_and_editing_but_allows_ctrl_alt_actions() {
+    let mut m = Matcher::new(bindings(&[J], &[J, K], &[29, 46])).unwrap();
+    m.set_panel_open(true);
+    assert!(events(&mut m, &[36, -36, 36, 37, -37, -36, 29, 46, -46, -29]).is_empty());
+    m.rebind(default_bindings()).unwrap();
+    assert_eq!(
+        events(&mut m, &[29, 56, 65, -65, -56, -29]),
+        [Event::Action("todo")]
+    );
+}
+
+#[test]
+fn panel_typing_never_fires_on_release_across_panel_changes() {
+    let mut m = Matcher::new(bindings(&[1], &[J], &[])).unwrap();
+    assert_eq!(m.input(J, true), None);
+    m.set_panel_open(true);
+    assert_eq!(m.input(J, false), None);
+    assert_eq!(m.input(1, true), None);
+    m.set_panel_open(false);
+    assert_eq!(m.input(1, false), None);
+    assert_eq!(events(&mut m, &[36, -36]), [Event::Action(VISIBILITY)]);
+}
+
+#[test]
 fn panel_defaults_dispatch_on_release() {
     let mut m = Matcher::new(default_bindings()).unwrap();
     assert_eq!(

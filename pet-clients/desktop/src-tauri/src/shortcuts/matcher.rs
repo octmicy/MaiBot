@@ -82,6 +82,7 @@ pub(crate) struct Matcher {
     ignored: Vec<u16>,
     pending: Vec<usize>,
     latched: Vec<usize>,
+    panel_open: bool,
     recording: Recording,
 }
 
@@ -89,14 +90,21 @@ fn overlaps(a: &[u16], b: &[u16]) -> bool {
     a.iter().any(|k| b.contains(k))
 }
 
+fn modifier(key: &u16) -> bool {
+    matches!(
+        *key,
+        0x1d | 0x11d | 0x2a | 0x36 | 0x38 | 0x138 | 0x15b | 0x15c
+    )
+}
+
+fn panel_chord(chord: &[u16]) -> bool {
+    chord.iter().any(|&k| matches!(k, 0x1d | 0x11d))
+        && chord.iter().any(|&k| matches!(k, 0x38 | 0x138))
+        && chord.iter().any(|k| !modifier(k))
+}
+
 fn chord_still_down(chord: &[u16], held: &[u16]) -> bool {
     // Keep modifiers available across distinct taps of the action key.
-    let modifier = |key: &u16| {
-        matches!(
-            *key,
-            0x1d | 0x11d | 0x2a | 0x36 | 0x38 | 0x138 | 0x15b | 0x15c
-        )
-    };
     let modifiers_only = chord.iter().all(modifier);
     chord
         .iter()
@@ -112,6 +120,7 @@ impl Matcher {
             ignored: Vec::new(),
             pending: Vec::new(),
             latched: Vec::new(),
+            panel_open: false,
             recording: Recording::Off,
         })
     }
@@ -127,6 +136,13 @@ impl Matcher {
         self.ignored.clone_from(&self.held);
         self.pending.clear();
         self.latched.clear();
+    }
+
+    pub(crate) fn set_panel_open(&mut self, open: bool) {
+        self.panel_open = open;
+        if open {
+            self.pending.retain(|&i| panel_chord(&self.chords[i]));
+        }
     }
 
     pub(crate) fn begin_recording(&mut self) {
@@ -207,6 +223,7 @@ impl Matcher {
             // Only a fresh make can complete a chord. Extra held keys are irrelevant.
             for (i, chord) in self.chords.iter().enumerate() {
                 if !chord.contains(&key)
+                    || (self.panel_open && !panel_chord(chord))
                     || !chord.iter().all(|k| self.held.contains(k))
                     || overlaps(chord, &self.ignored)
                     || self

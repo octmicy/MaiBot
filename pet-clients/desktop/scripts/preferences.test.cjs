@@ -33,7 +33,7 @@ async function pageFor(t, native = true, platform = 'Win32') {
       const {method, args} = payload;
       if (command === 'pet_call') return method === 'todos' ? [] : null;
       if (command !== 'preferences_call') throw Error(command);
-      if (method === 'panel_input') return null;
+      if (method === 'panel_input' || method === 'panel_open') return null;
       if (method === 'get' || method === 'pet_mode')
         return new Promise(resolve => window.resolveRead = resolve);
       if (window.rejectNext) { const message = window.rejectNext; window.rejectNext = ''; throw Error(message); }
@@ -187,6 +187,20 @@ test('panel shortcuts: focus, drafts, completed todos, exploration and temporary
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => document.querySelector('#stage').inert && calls.some(c => c.method === 'panel_input' && !c.args[0]));
   assert.equal(await page.locator('#explore-goal').inputValue(), 'goal');
+});
+
+test('panel menu: shadows fit and mouse-opened chat protects typing until Escape', async t => {
+  const page = await panelPage(t);
+  await notify(page, 'desktop-anchor', {x:130, y:600});
+  await page.locator('#pet').click();
+  const room = await page.locator('#orb-chat').evaluate(el =>
+    el.parentElement.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom);
+  assert.ok(room >= 3, `only ${room}px for the 3px bottom shadow`);
+  await page.locator('#orb-chat').click();
+  const protectedInput = () => page.evaluate(() => calls.filter(c => c.method === 'panel_open').at(-1).args[0]);
+  assert.equal(await protectedInput(), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await protectedInput(), false);
 });
 
 test('panel layout: both edges, above and below, with the pet anchor fixed', async t => {

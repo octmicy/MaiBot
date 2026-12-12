@@ -957,6 +957,12 @@ async fn connect(app: &tauri::AppHandle, input: Value) -> Reply {
         app.state::<Shared>().lock().unwrap().pet = Some(controller);
         let handle = app.clone();
         window.on_window_event(move |event| {
+            #[cfg(windows)]
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Err(e) = preferences::set_panel_open(&handle, false) {
+                    report(e);
+                }
+            }
             if matches!(event, tauri::WindowEvent::CloseRequested { .. })
                 && handle.state::<Shared>().lock().unwrap().session.is_some()
             {

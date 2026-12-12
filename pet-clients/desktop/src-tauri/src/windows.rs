@@ -248,6 +248,8 @@ struct PetState {
     rects: Vec<HitRect>,
     monitors: Vec<Area>,
     drag: Option<Drag>,
+    #[cfg(windows)]
+    viewport: Option<panel_layout::Viewport>,
     #[cfg(not(windows))]
     ignored: Option<bool>,
 }
@@ -302,6 +304,8 @@ impl PetWindowController {
                 rects: vec![[47.0, height - 155.0, 166.0, 139.0, 42.0]],
                 monitors: areas,
                 drag: None,
+                #[cfg(windows)]
+                viewport: None,
                 #[cfg(not(windows))]
                 ignored: None,
             }),
@@ -387,17 +391,25 @@ impl PetWindowController {
 
     #[cfg(windows)]
     fn place(&self) -> WindowResult<()> {
-        let (position, size, local) = {
-            let state = lock(&self.state)?;
+        let (previous, next) = {
+            let mut state = lock(&self.state)?;
             let area = nearest_area(&state.monitors, state.anchor).ok_or("没有可用显示器")?;
-            panel_layout::viewport(area, state.anchor, state.scale)
+            let next = panel_layout::viewport(area, state.anchor, state.scale);
+            (state.viewport.replace(next), next)
         };
-        native(self.window.set_position(position))?;
-        native(self.window.set_size(size))?;
-        native(self.window.eval(format!(
-            "window.dispatchEvent(new CustomEvent('desktop-anchor',{{detail:{}}}))",
-            json!(local)
-        )))
+        if previous.map(|v| v.position) != Some(next.position) {
+            native(self.window.set_position(next.position))?;
+        }
+        if previous.map(|v| v.size) != Some(next.size) {
+            native(self.window.set_size(next.size))?;
+        }
+        if previous.map(|v| v.local) != Some(next.local) {
+            native(self.window.eval(format!(
+                "window.dispatchEvent(new CustomEvent('desktop-anchor',{{detail:{}}}))",
+                json!(next.local)
+            )))?;
+        }
+        Ok(())
     }
 
     #[cfg(not(windows))]
@@ -534,6 +546,11 @@ impl PetWindowController {
             // WebView2's DPR also includes Windows text size. Using only monitor DPI
             // would shrink a 260 CSS-pixel viewport (for example to 215 at 121% text size).
             state.renderer_zoom = scale / native_scale;
+            // The first placement can precede the page's desktop-anchor listener.
+            #[cfg(windows)]
+            {
+                state.viewport = None;
+            }
             #[cfg(not(windows))]
             if state.drag.is_none() {
                 if let Some(mut area) = nearest_area(&state.monitors, state.anchor) {
@@ -701,6 +718,11 @@ impl PetWindowController {
         drag.moved = true;
         state.anchor = anchor;
         state.scale = scale;
+        drop(state);
+        // The page already coalesces pointer moves. Don't quantize them again on the monitor poller.
+        #[cfg(windows)]
+        self.place()?;
+        #[cfg(not(windows))]
         self.dirty.store(true, Ordering::Release);
         Ok(event)
     }

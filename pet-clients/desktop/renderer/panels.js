@@ -36,8 +36,10 @@ window.installPetPanels = ({stage, reposition, open, unavailable}) => {
     stage.inert = false;
     open(mode);
   });
-  return () => {
-    if (!temporary) return;
+  return mode => {
+    const active = mode !== 'idle' && mode !== 'menu';
+    void bridge.panelOpen(active);
+    if (active || !temporary) return;
     temporary = false;
     stage.inert = stage.hasAttribute('data-game-mode');
     void bridge.panelInput(false);

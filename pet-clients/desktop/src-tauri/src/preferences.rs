@@ -135,6 +135,10 @@ pub(super) fn game_mode(app: &AppHandle) -> Result<bool, String> {
     Ok(current(app)?.game_mode)
 }
 
+pub(super) fn set_panel_open(app: &AppHandle, open: bool) -> Result<(), String> {
+    app.state::<Controls>().shortcuts.set_panel_open(open)
+}
+
 async fn update(app: &AppHandle, method: &str, args: &[Value]) -> Reply {
     let _guard = CHANGES.lock().await;
     let controls = app.state::<Controls>();
@@ -202,12 +206,16 @@ pub(super) async fn preferences_call(
         local(&window, "pet")?;
         return Ok(json!(game_mode(window.app_handle())?));
     }
-    if method == "panel_input" {
+    if matches!(method.as_str(), "panel_input" | "panel_open") {
         local(&window, "pet")?;
         let active = args
             .first()
             .and_then(Value::as_bool)
             .ok_or("缺少输入状态")?;
+        if method == "panel_open" {
+            set_panel_open(window.app_handle(), active)?;
+            return Ok(Value::Null);
+        }
         let _guard = CHANGES.lock().await;
         let app = window.app_handle();
         if game_mode(app)? {

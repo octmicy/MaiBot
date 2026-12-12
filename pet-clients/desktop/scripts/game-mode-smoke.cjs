@@ -65,6 +65,14 @@ async function run() {
   let app, game, ended, request;
   try {
     await host.start();
+    if (process.argv.includes('--panels-only')) {
+      // Bind the same physical 7 key used for text input to hide/show in the isolated profile.
+      await fs.mkdir(path.join(dir, 'settings'));
+      await fs.writeFile(path.join(dir, 'settings', 'settings.json'), JSON.stringify({
+        clients: {}, server:'', botId:'', botName:'',
+        desktopPreferences: {gameMode:false, bindings:{visibility:[0x08], gameMode:[0x1d,0x38,0x22]}},
+      }));
+    }
     app = await launch(dir, errors);
     const { pet } = await connectClient(app, host, true);
     const mode = enabled => pet.waitForFunction(on =>
@@ -105,17 +113,19 @@ async function run() {
       await pet.waitForFunction(() => !!document.querySelector('#stage').dataset.side);
       await pet.evaluate(() => window.pet.receive({type:'exploration_state', enabled:true}));
       const chord = key => request({op:'chord', keys:[0xa2, 0xa4, key]});
-      assert.equal((await chord(0x48)).petVisible, false);
+      const seven = petInput => request({op:'chord', keys:[0x37], petInput});
+      assert.equal((await seven(false)).petVisible, false);
       const panels = [[0x75, 'chat-input'], [0x76, 'todo-input'], [0x77, 'explore-goal'], [0x75, 'chat-input']];
       for (const [index, [key, id]] of panels.entries()) {
         if (key === 0x76) { await chord(0x47); await mode(true); }
         const opened = await chord(key);
         assert.ok(opened.petVisible, id);
         await pet.waitForFunction(id => document.activeElement.id === id && document.hasFocus(), id, {timeout:3000});
-        await request({op:'chord', keys:[0x37], petInput:true});
+        assert.equal((await seven(true)).petVisible, true, 'typing 7 must not hide the pet');
         assert.equal(await pet.locator('#' + id).inputValue(), index === 3 ? '77' : '7', id);
         if (index === 0) {
-          await request({op:'dragPanel', body:await box('#builtin-pet')});
+          const drag = await request({op:'dragPanel', body:await box('#builtin-pet')});
+          console.log('Native horizontal position changes in 48 drag samples:', drag.moves);
           await pet.waitForFunction(() => document.querySelector('#stage').dataset.side === 'below', null, {timeout:3000});
           const input = await request({op:'sample', body:await box('#chat-input')});
           assert.equal(input.body.hit, input.pet, 'dragged chat must still accept clicks');
@@ -129,6 +139,7 @@ async function run() {
         console.log('Native panel input and Esc passed:', id);
         await request({op:'focusGame'});
       }
+      assert.equal((await seven(false)).petVisible, false, 'single-key shortcut must resume after Escape');
       assert.deepEqual(errors, []);
       return;
     }

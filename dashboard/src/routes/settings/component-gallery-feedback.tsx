@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import { Icon } from '@iconify/react'
 
+import { ActionBar } from '@/components/ui/action-bar'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -64,6 +65,53 @@ import {
 import { toast } from '@/hooks/use-toast'
 
 import type { ComponentExample } from './component-gallery-types'
+
+function ActionBarExample() {
+  const [count, setCount] = useState(3)
+  const [floatingOpen, setFloatingOpen] = useState(false)
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="outline" size="xs" onClick={() => setCount((c) => c + 1)}>
+          增加选中项
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          onClick={() => setFloatingOpen((open) => !open)}
+        >
+          {floatingOpen ? '收起悬浮弹条' : '预览悬浮弹条'}
+        </Button>
+      </div>
+      <ActionBar
+        placement="inline"
+        open={count > 0}
+        count={count}
+        countLabel="项已选"
+        onClear={() => setCount(0)}
+      >
+        <Button type="button" variant="outline" size="xs" onClick={() => setCount((c) => c + 1)}>
+          批量标记
+        </Button>
+        <Button type="button" variant="destructive" size="xs" onClick={() => setCount(0)}>
+          批量删除
+        </Button>
+      </ActionBar>
+      <ActionBar
+        placement="floating"
+        open={floatingOpen}
+        count={Math.max(1, count)}
+        countLabel="项悬浮预览"
+        onClear={() => setFloatingOpen(false)}
+      >
+        <Button type="button" variant="outline" size="xs" onClick={() => setFloatingOpen(false)}>
+          完成
+        </Button>
+      </ActionBar>
+    </div>
+  )
+}
 
 function ConfirmExample() {
   const [confirmed, setConfirmed] = useState(false)
@@ -230,22 +278,37 @@ function StepExample() {
 const MenuIcon = createStreamlineIcon('desktop-chat-remix')
 
 const pixelIconPairs = [
-  ['显示器', 'desktop', 'desktop-chat-remix'], ['插件', 'plugin', 'application-add-remix'],
-  ['首页', 'home', 'allergens-fish-remix'], ['麦麦', 'maibot', 'page-setting-remix'],
-  ['模型', 'model', 'module-remix'], ['提示词', 'prompt', 'script-1-remix'],
-  ['表达学习', 'learn', 'chat-bubble-square-write-remix'], ['知识库', 'knowledge', 'user-sticker-square-remix'],
-  ['通讯录', 'contacts', 'users'], ['数据传输', 'drive', 'hard-drive'],
-  ['适配器', 'adapter', 'router-wifi-network-solid'], ['商店', 'store', 'store-2-solid'],
-  ['收藏文件', 'bookmark', 'file-bookmark-solid'], ['删除', 'trash', 'delete-2-solid'],
-  ['设置', 'wrench', 'wrench'], ['文档', 'book', 'book-open'], ['搜索', 'search', 'search'],
-  ['网络', 'globe', 'globe'], ['日历', 'calendar', 'calendar'], ['消息', 'message', 'message-square'],
+  ['显示器', 'desktop', 'desktop-chat-remix'],
+  ['插件', 'plugin', 'application-add-remix'],
+  ['首页', 'home', 'allergens-fish-remix'],
+  ['麦麦', 'maibot', 'page-setting-remix'],
+  ['模型', 'model', 'module-remix'],
+  ['提示词', 'prompt', 'script-1-remix'],
+  ['表达学习', 'learn', 'chat-bubble-square-write-remix'],
+  ['知识库', 'knowledge', 'user-sticker-square-remix'],
+  ['通讯录', 'contacts', 'users'],
+  ['数据传输', 'drive', 'hard-drive'],
+  ['适配器', 'adapter', 'router-wifi-network-solid'],
+  ['商店', 'store', 'store-2-solid'],
+  ['收藏文件', 'bookmark', 'file-bookmark-solid'],
+  ['删除', 'trash', 'delete-2-solid'],
+  ['设置', 'wrench', 'wrench'],
+  ['文档', 'book', 'book-open'],
+  ['搜索', 'search', 'search'],
+  ['网络', 'globe', 'globe'],
+  ['日历', 'calendar', 'calendar'],
+  ['消息', 'message', 'message-square'],
 ] as const
 
 function PixelIconComparison() {
   return (
     <table className="w-full text-center text-xs" aria-label="千禧图标新旧对照">
       <thead className="text-muted-foreground">
-        <tr><th className="text-left">图标</th><th>旧版</th><th>重绘版</th></tr>
+        <tr>
+          <th className="text-left">图标</th>
+          <th>旧版</th>
+          <th>重绘版</th>
+        </tr>
       </thead>
       <tbody>
         {pixelIconPairs.map(([label, name, legacyName]) => {
@@ -254,9 +317,15 @@ function PixelIconComparison() {
           )!
           return (
             <tr key={name} className="border-border border-t">
-              <th scope="row" className="py-1.5 text-left font-normal">{label}</th>
-              <td><MillenniumIcon icon={icon} size={32} className="mx-auto" /></td>
-              <td><PixelIcon name={name} size={32} /></td>
+              <th scope="row" className="py-1.5 text-left font-normal">
+                {label}
+              </th>
+              <td>
+                <MillenniumIcon icon={icon} size={32} className="mx-auto" />
+              </td>
+              <td>
+                <PixelIcon name={name} size={32} />
+              </td>
             </tr>
           )
         })}
@@ -300,6 +369,13 @@ function StreamlineIconsExample() {
 }
 
 export const feedbackExamples: ComponentExample[] = [
+  {
+    file: 'action-bar',
+    name: 'ActionBar',
+    category: '反馈',
+    description: '用于批量操作与编辑态的悬浮 / 内联弹性操作条。',
+    preview: <ActionBarExample />,
+  },
   {
     file: 'alert-dialog',
     name: 'AlertDialog',
@@ -405,27 +481,33 @@ export const feedbackExamples: ComponentExample[] = [
     file: 'pixel-icon',
     name: 'PixelIcon',
     category: '图标',
-    description: '千禧会话工具栏的彩色像素图标。',
+    description: '千禧会话工具栏的彩色像素图标与新旧对照预览。',
     preview: (
-      <ul className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
-        {([
-          ['record', '思考记录'], ['stats', '统计'], ['context', '上下文'], ['subagents', '子代理'],
-          ['schedules', '事项'], ['edit', '编辑'], ['top', '回到顶部'], ['previous', '上条消息'],
-          ['bottom', '回到底部'], ['clear', '清空'],
-        ] as const).map(([name, label]) => (
-          <li key={name} className="flex items-center gap-2">
-            <PixelIcon name={name} />{label}
-          </li>
-        ))}
-      </ul>
+      <div className="space-y-4">
+        <ul className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+          {(
+            [
+              ['record', '思考记录'],
+              ['stats', '统计'],
+              ['context', '上下文'],
+              ['subagents', '子代理'],
+              ['schedules', '事项'],
+              ['edit', '编辑'],
+              ['top', '回到顶部'],
+              ['previous', '上条消息'],
+              ['bottom', '回到底部'],
+              ['clear', '清空'],
+            ] as const
+          ).map(([name, label]) => (
+            <li key={name} className="flex items-center gap-2">
+              <PixelIcon name={name} />
+              {label}
+            </li>
+          ))}
+        </ul>
+        <PixelIconComparison />
+      </div>
     ),
-  },
-  {
-    file: 'pixel-icon',
-    name: 'PixelIcon · 新旧对照',
-    category: '图标',
-    description: '千禧图标新旧对照，左列为原版，右列为彩色手绘版。',
-    preview: <PixelIconComparison />,
   },
   {
     file: 'millennium-icons',

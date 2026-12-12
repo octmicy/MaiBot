@@ -3,7 +3,10 @@
 from base64 import b64decode
 from contextlib import contextmanager
 from hashlib import sha256
+from typing import Protocol, cast
 from unittest.mock import patch
+
+from sqlalchemy import Table
 
 from sqlmodel import Session, create_engine
 import asyncio
@@ -15,10 +18,14 @@ from src.common.utils import image_path
 from src.plugin_runtime.capabilities import media
 
 
+class _SQLModelTable(Protocol):
+    __table__: Table
+
+
 @pytest.fixture
 def catalog(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite:///{(tmp_path / 'images.db').as_posix()}")
-    Images.__table__.create(engine)
+    cast(_SQLModelTable, Images).__table__.create(engine)
 
     @contextmanager
     def session():
@@ -29,19 +36,33 @@ def catalog(tmp_path, monkeypatch):
     monkeypatch.setattr(media, "get_instance_root", lambda: tmp_path)
     monkeypatch.setattr(image_path, "PROJECT_ROOT", tmp_path)
     with Session(engine) as db:
-        for i, (kind, registered, banned, missing) in enumerate([
-            (ImageType.EMOJI, True, False, False), (ImageType.EMOJI, False, False, False),
-            (ImageType.EMOJI, True, True, False), (ImageType.IMAGE, False, False, False),
-            (ImageType.IMAGE, False, False, False), (ImageType.IMAGE, False, False, True),
-        ]):
+        for i, (kind, registered, banned, missing) in enumerate(
+            [
+                (ImageType.EMOJI, True, False, False),
+                (ImageType.EMOJI, False, False, False),
+                (ImageType.EMOJI, True, True, False),
+                (ImageType.IMAGE, False, False, False),
+                (ImageType.IMAGE, False, False, False),
+                (ImageType.IMAGE, False, False, True),
+            ]
+        ):
             content = bytes([i]) * 16
             digest = sha256(content).hexdigest()
             path = tmp_path / "data" / ("emoji" if kind == ImageType.EMOJI else "images") / (digest + ".png")
             path.parent.mkdir(parents=True, exist_ok=True)
             if not missing:
                 path.write_bytes(content)
-            db.add(Images(image_hash=digest, image_type=kind, description=str(i), full_path=str(path),
-                          is_registered=registered, is_banned=banned, no_file_flag=missing))
+            db.add(
+                Images(
+                    image_hash=digest,
+                    image_type=kind,
+                    description=str(i),
+                    full_path=str(path),
+                    is_registered=registered,
+                    is_banned=banned,
+                    no_file_flag=missing,
+                )
+            )
         db.commit()
     yield
     engine.dispose()
@@ -74,11 +95,14 @@ def test_size_limits(catalog, monkeypatch):
     with pytest.raises(ValueError, match="单帧"):
         asyncio.run(media.get_media("plugin", "image.get_by_hash", {"hash": sha256(bytes([3]) * 16).hexdigest()}))
 
+
 @pytest.mark.parametrize(("namespace", "key"), [("emoji", "emojis"), ("image", "images")])
 def test_relative_path_round_trip(catalog, namespace, key):
     entry = asyncio.run(media.list_media("plugin", namespace + ".list", {}))[key][0]
     with patch.object(media, "resolve_stored_image_path", side_effect=AssertionError("取路径无需打开文件")):
-        path = asyncio.run(media.get_media("plugin", namespace + ".get_relative_path", {"hash": entry["hash"]}))["relative_path"]
+        path = asyncio.run(media.get_media("plugin", namespace + ".get_relative_path", {"hash": entry["hash"]}))[
+            "relative_path"
+        ]
     assert path == entry["relative_path"]
     assert path.startswith("data/" + ("emoji/" if namespace == "emoji" else "images/"))
     result = asyncio.run(media.get_media("plugin", namespace + ".get_by_path", {"relative_path": path}))

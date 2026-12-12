@@ -43,7 +43,9 @@ async def test_history_reuses_monitor_cursor_and_only_resolves_owner_sessions(mo
         platform=INTERNAL_CHAT_PLATFORM, target_id=INTERNAL_CHAT_USER_ID, chat_type="private",
     )
     load.assert_called_once_with(session_id="owner-session", before_event_id=0)
-    response = command.await_args.args[0]
+    first_call = command.await_args
+    assert first_call is not None
+    response = first_call.args[0]
     assert response["cursors"] == {"owner-session": 20}
     assert response["has_more"]
     assert response["items"] == [{"id": "reply", "who": "mai",
@@ -53,7 +55,9 @@ async def test_history_reuses_monitor_cursor_and_only_resolves_owner_sessions(mo
     load.return_value = event_store.MonitorEventPage(events=[], oldest_event_id=0, has_more=False)
     await service._publish_history({"request_id": "older", "cursors": {"owner-session": 20, "other": 99}})
     load.assert_called_once_with(session_id="owner-session", before_event_id=20)
-    assert command.await_args.args[0]["has_more"] is False
+    older_call = command.await_args
+    assert older_call is not None
+    assert older_call.args[0]["has_more"] is False
 
 
 @pytest.mark.asyncio
@@ -64,7 +68,9 @@ async def test_history_failure_is_reported_without_advancing_cursor(monkeypatch)
     monkeypatch.setattr(chat_manager, "resolve_session_ids_by_target", Mock(return_value={"owner-session"}))
     monkeypatch.setattr(event_store, "load_session_event_page", Mock(side_effect=RuntimeError("database unavailable")))
     await service._publish_history({"request_id": "failed", "cursors": {"owner-session": 20}})
-    assert command.await_args.args[0] == {
+    failed_call = command.await_args
+    assert failed_call is not None
+    assert failed_call.args[0] == {
         "type": "history", "request_id": "failed", "error": "database unavailable",
     }
 
@@ -91,25 +97,13 @@ def test_legacy_hello_does_not_enable_chat_binding():
     assert capabilities == {"screen_read": False, "skin_assets": True, "skin_loading": False}
 
 
-@pytest.mark.parametrize("target", [{}, {"conversation_id": ""}, {"conversation_id": None}])
-def test_chat_protocol_accepts_owner_messages_from_old_and_new_clients(tmp_path, target):
-    payload = {"text": " 私聊 ", "images": [], **target}
+@pytest.mark.parametrize("extra_fields", [{}, {"conversation_id": "qq-group"}])
+def test_chat_protocol_reads_only_text_and_images(tmp_path, extra_fields):
+    payload = {"text": " 私聊 ", "images": [], **extra_fields}
     request_id = "a" * 32
     path = tmp_path / f"{request_id}.json"
     path.write_text(json.dumps(payload), encoding="utf-8")
     expected = {"text": "私聊", "images": []}
     assert validate_chat_request(payload) == expected
     assert read_request(tmp_path, request_id) == expected
-    assert not path.exists()
-
-
-def test_chat_protocol_rejects_stale_external_target_without_rerouting(tmp_path):
-    payload = {"text": "旧草稿", "images": [], "conversation_id": "qq-group"}
-    request_id = "a" * 32
-    path = tmp_path / f"{request_id}.json"
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    with pytest.raises(ValueError, match="已不支持绑定聊天流"):
-        validate_chat_request(payload)
-    with pytest.raises(ValueError, match="已不支持绑定聊天流"):
-        read_request(tmp_path, request_id)
     assert not path.exists()

@@ -1,5 +1,9 @@
 """保留原 ID 的只读基线，并为各作用域展开可独立演进的释义。"""
 
+from typing import cast
+
+from sqlalchemy import Table, inspect
+
 from src.common.database.database_model import JargonSnapshotMember
 from src.common.database.jargon_scope_transfers import inherit_configured_groups
 from .models import MigrationExecutionContext
@@ -81,7 +85,7 @@ def migrate_v57_to_v63(context: MigrationExecutionContext) -> None:
             SELECT g.id FROM sharing_groups g JOIN sharing_group_capabilities c ON c.group_id=g.id
             WHERE g.enabled AND c.enabled AND c.capability='jargon')""")
 
-    JargonSnapshotMember.__table__.create(db, checkfirst=True)
+    cast(Table, inspect(JargonSnapshotMember).local_table).create(db, checkfirst=True)
     db.exec_driver_sql("""CREATE INDEX IF NOT EXISTS ix_jargon_snapshot_term
         ON jargons(scope_id,lower(trim(content))) WHERE scope_kind='snapshot'""")
 
@@ -109,4 +113,6 @@ def migrate_v57_to_v63(context: MigrationExecutionContext) -> None:
 
     db.exec_driver_sql("ALTER TABLE jargons ADD COLUMN allow_update BOOLEAN NOT NULL DEFAULT 1")
     db.exec_driver_sql("UPDATE jargons SET allow_update=0 WHERE created_by='MANUAL'")
-    db.exec_driver_sql("UPDATE jargons SET is_complete=0 WHERE scope_kind='global' AND archived=0 AND allow_update AND is_complete")
+    db.exec_driver_sql(
+        "UPDATE jargons SET is_complete=0 WHERE scope_kind='global' AND archived=0 AND allow_update AND is_complete"
+    )

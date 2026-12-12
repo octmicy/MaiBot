@@ -101,6 +101,37 @@ async function run() {
       const r = el.getBoundingClientRect(), d = devicePixelRatio;
       return {x: Math.round(r.x*d), y: Math.round(r.y*d), w: Math.round(r.width*d), h: Math.round(r.height*d)};
     });
+    if (process.argv.includes('--panels-only')) {
+      await pet.waitForFunction(() => !!document.querySelector('#stage').dataset.side);
+      await pet.evaluate(() => window.pet.receive({type:'exploration_state', enabled:true}));
+      const chord = key => request({op:'chord', keys:[0xa2, 0xa4, key]});
+      assert.equal((await chord(0x48)).petVisible, false);
+      const panels = [[0x75, 'chat-input'], [0x76, 'todo-input'], [0x77, 'explore-goal'], [0x75, 'chat-input']];
+      for (const [index, [key, id]] of panels.entries()) {
+        if (key === 0x76) { await chord(0x47); await mode(true); }
+        const opened = await chord(key);
+        assert.ok(opened.petVisible, id);
+        await pet.waitForFunction(id => document.activeElement.id === id && document.hasFocus(), id, {timeout:3000});
+        await request({op:'chord', keys:[0x37], petInput:true});
+        assert.equal(await pet.locator('#' + id).inputValue(), index === 3 ? '77' : '7', id);
+        if (index === 0) {
+          await request({op:'dragPanel', body:await box('#builtin-pet')});
+          await pet.waitForFunction(() => document.querySelector('#stage').dataset.side === 'below', null, {timeout:3000});
+          const input = await request({op:'sample', body:await box('#chat-input')});
+          assert.equal(input.body.hit, input.pet, 'dragged chat must still accept clicks');
+          assert.equal(await pet.locator('#chat-input').inputValue(), '7');
+          console.log('Drag: chat flipped below, retained draft and native hit region.');
+        }
+        await request({op:'chord', keys:[0x1b], petInput:true});
+        await pet.waitForFunction(() => document.querySelector('#stage').dataset.mode === 'idle');
+        const state = await request({op:'sample', body:await box('#builtin-pet')});
+        if (index > 0) assert.equal(state.body.hit, state.game);
+        console.log('Native panel input and Esc passed:', id);
+        await request({op:'focusGame'});
+      }
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (process.argv.includes('--visibility-only')) {
       const keys = [0xa2, 0xa4, 0x48], body = await box('#builtin-pet');
       // A hidden WebView may defer its IPC reply; the native shortcut must

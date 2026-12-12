@@ -21,6 +21,19 @@ fn events(m: &mut Matcher, edges: &[i16]) -> Vec<Event> {
 }
 
 #[test]
+fn panel_defaults_dispatch_on_release() {
+    let mut m = Matcher::new(default_bindings()).unwrap();
+    assert_eq!(
+        events(&mut m, &[29, 56, 64, -64, 65, -65, 66, -66, -56, -29]),
+        [
+            Event::Action("chat"),
+            Event::Action("todo"),
+            Event::Action("explore")
+        ]
+    );
+}
+
+#[test]
 fn holding_modifiers_allows_two_distinct_taps_of_visibility_key() {
     let mut m = Matcher::new(default_bindings()).unwrap();
     assert_eq!(

@@ -434,6 +434,10 @@ fn local_window(
         .on_permission_request(|_, _| tauri::webview::PermissionResponse::Deny)
         .on_download(|_, _| false);
     if role == "pet" {
+        #[cfg(windows)]
+        {
+            builder = builder.initialization_script(include_str!("../../renderer/panels.js"));
+        }
         builder = builder
             .transparent(true)
             .decorations(false)

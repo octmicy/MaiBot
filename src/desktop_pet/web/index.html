@@ -496,6 +496,33 @@
   [data-mode="chat"] #say { display: none; }
   #say .line { max-width: none; }
   #say .line + .line { margin-top: 4px; }
+
+  /* The viewport stays inside the work area; only the sprite follows the grip point. */
+  body:has(> #stage[data-side]) { overflow: clip; }
+  #stage[data-side] :is(.bubble, .pet-menu, #say-wrap, #thinking-caption) {
+    left: calc(12px + var(--panel-shift)); right: calc(12px - var(--panel-shift));
+    transition: none;
+  }
+  #stage[data-side] #pet-lock { right: calc(12px - var(--panel-shift)); }
+  #stage[data-game-mode] #pet { pointer-events: none; }
+  #stage[data-side] .bubble, #stage[data-side] .pet-menu {
+    max-height: var(--panel-space); overflow-y: auto; scrollbar-width: thin;
+  }
+  #stage[data-side] #chat { max-height: min(var(--chat-max-height, 196px), var(--panel-space)); }
+  #stage[data-side] #explore { max-height: min(650px, var(--panel-space)); }
+  #stage[data-side] #plugin-panel { max-height: min(520px, var(--panel-space)); }
+  #stage[data-side] #say { max-height: min(196px, var(--panel-space)); overflow-y: auto; }
+  #stage[data-side][data-mode="menu"] #say { max-height: min(196px, calc(var(--panel-space) - var(--menu-height) - 14px)); }
+  #stage[data-side="below"] :is(.bubble, .pet-menu, #say-wrap) { top: calc(100% + 12px); bottom: auto; }
+  #stage[data-side="below"][data-mode="menu"] #say-wrap { top: calc(100% + var(--menu-height) + 26px); bottom: auto; }
+  #stage[data-side] .bubble::after { display: none; }
+  #stage[data-side]:where(:not([data-mode="idle"], [data-mode="menu"]))::after {
+    content: ''; position: absolute; pointer-events: none; box-sizing: border-box; width: 10px; height: 10px;
+    left: clamp(calc(30px + var(--panel-shift)), 125px, calc(100% - 40px + var(--panel-shift)));
+    bottom: calc(var(--pet-top) - 5px); transform: rotate(45deg); background: var(--paper);
+    border-right: 2px solid var(--ink); border-bottom: 2px solid var(--ink);
+  }
+  #stage[data-side="below"]::after { top: calc(100% + 7px); bottom: auto; transform: rotate(225deg); }
 </style>
 </head>
 <body>
@@ -804,9 +831,11 @@
     }
     modeRegionFrame = requestAnimationFrame(frame);
   }
-  function setMode(mode, fromChatHotkey = false) {
-    if (stage.hasAttribute("data-game-mode") && mode !== "idle") return;
-    if (locked && mode !== "idle" && !fromChatHotkey) return;
+  let releasePanel;
+  function setMode(mode, fromHotkey = false) {
+    if (stage.inert && mode !== "idle") return;
+    if (locked && mode !== "idle" && !fromHotkey) return;
+    if (mode === 'idle') releasePanel?.();
     if (stage.dataset.mode === mode) return;
     const fromBubble = mode === "chat" && say.classList.contains("show") ? say.getBoundingClientRect() : null;
     modeAnimation?.cancel();
@@ -904,7 +933,7 @@
       drag.moved = true;
       stage.classList.add("dragging");
       look([0, 2]);
-      setMode("idle");
+      if (!stage.dataset.side) setMode("idle");
     }
     if (moveQueued) return;
     moveQueued = true;
@@ -1111,7 +1140,7 @@
     if (log.scrollTop <= 40) void loadHistory();
     if (log.scrollHeight <= log.clientHeight + 1) return;
     const panel = document.getElementById("chat");
-    const limit = Math.max(196, panel.getBoundingClientRect().bottom - 12);
+    const limit = Math.max(196, panelRoom(panel));
     const current = parseFloat(panel.style.getPropertyValue("--chat-max-height")) || 196;
     panel.style.setProperty("--chat-max-height", `${Math.min(limit, current + 100)}px`);
   }
@@ -1354,7 +1383,7 @@
   }
   screenToggle.addEventListener("click", () => screenAction(screenReading ? "stop" : "start", screenToggle));
   let todoShowingCompleted = false;
-  document.getElementById("todo-history").addEventListener("click", async () => {
+  async function toggleTodoHistory() {
     todoShowingCompleted = !todoShowingCompleted;
     const button = document.getElementById("todo-history");
     button.setAttribute("aria-pressed", String(todoShowingCompleted));
@@ -1365,7 +1394,11 @@
     todoExpandedHeight = 0;
     todoStickBottom = true;
     await window.pet.refreshTodos();
-  });
+  }
+  document.getElementById("todo-history").addEventListener("click", toggleTodoHistory);
+  function panelRoom(panel) {
+    return stage.dataset.side ? parseFloat(stage.style.getPropertyValue('--panel-space')) : panel.getBoundingClientRect().bottom - 12;
+  }
   let todoExpandedHeight = 0;
   let todoStickBottom = true;
   function scrollTodosToBottom() {
@@ -1382,7 +1415,7 @@
     const fiveRows = rowsHeight(rows.slice(-5));
     const contentHeight = rowsHeight(rows);
     const panel = document.getElementById("todo");
-    const room = Math.max(40, panel.getBoundingClientRect().bottom - 12
+    const room = Math.max(40, panelRoom(panel)
       - document.getElementById("todo-form").offsetHeight
       - document.getElementById("todo-history").parentElement.offsetHeight - 40);
     // 用实际条目高度封顶，不能用包含空白视口高度的 scrollHeight。
@@ -2003,6 +2036,31 @@
   }
   let loadGameMode;
   if (window.desktopPetBridge?.petMode) {
+    releasePanel = window.installPetPanels({
+      stage,
+      reposition() {
+        sizeTodoList();
+        clearTimeout(regionTimer);
+        regionTimer = 0;
+        lastRegionSentAt = -Infinity;
+        updateRegion();
+      },
+      unavailable() {
+        setMode('idle');
+        hideSay();
+        showSay([{kind: 'text', text: '请先在 WebUI 的实验性功能中开启桌宠自由探索。'}]);
+      },
+      open(mode) {
+        hideSay();
+        if (mode === 'todo' && todoShowingCompleted) void toggleTodoHistory();
+        if (mode === 'explore') document.getElementById('explore-create').open = true;
+        setMode(mode, true);
+        const input = {chat: chatInput, todo: todoInput, explore: document.getElementById('explore-goal')}[mode];
+        input.focus({preventScroll: true});
+        input.scrollIntoView({block: 'nearest', container: 'nearest'});
+        updateRegion();
+      },
+    });
     let receivedEvent = false;
     window.addEventListener("desktop-game-mode", ({detail}) => {
       receivedEvent = true;

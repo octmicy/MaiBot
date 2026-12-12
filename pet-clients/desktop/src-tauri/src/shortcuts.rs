@@ -6,7 +6,8 @@ mod matcher;
 mod windows;
 
 pub use matcher::{
-    default_bindings, validate_bindings, Bindings, ACTIONS, GAME_MODE, SETTINGS, VISIBILITY,
+    add_panel_defaults, default_bindings, validate_bindings, Bindings, ACTIONS, GAME_MODE, PANELS,
+    SETTINGS, VISIBILITY,
 };
 
 #[derive(Debug, Clone, serde::Serialize)]

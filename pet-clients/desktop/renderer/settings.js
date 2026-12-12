@@ -9,7 +9,10 @@
   let recording = null;
   let candidate = [];
 
-  const actions = { gameMode: '切换游戏模式', visibility: '显示／隐藏桌宠', settings: '打开桌宠设置' };
+  const actions = {
+    gameMode: '切换游戏模式', visibility: '显示／隐藏桌宠', settings: '打开桌宠设置',
+    chat: '打开聊天', todo: '打开待办', explore: '打开探索',
+  };
   const verbs = { edit: '编辑', clear: '清除', confirm: '确认', cancel: '取消' };
   for (const [action, label] of Object.entries(actions)) {
     const row = document.querySelector('#binding').content.firstElementChild.cloneNode(true);

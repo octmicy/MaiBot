@@ -4,14 +4,34 @@ pub type Bindings = HashMap<String, Vec<u16>>;
 pub const GAME_MODE: &str = "gameMode";
 pub const VISIBILITY: &str = "visibility";
 pub const SETTINGS: &str = "settings";
-pub const ACTIONS: [&str; 3] = [GAME_MODE, VISIBILITY, SETTINGS];
+pub const PANELS: [&str; 3] = ["chat", "todo", "explore"];
+pub const ACTIONS: [&str; 6] = [
+    GAME_MODE, VISIBILITY, SETTINGS, PANELS[0], PANELS[1], PANELS[2],
+];
 
 pub fn default_bindings() -> Bindings {
     ACTIONS
         .into_iter()
-        .zip([0x22, 0x23, 0x43])
+        .zip([0x22, 0x23, 0x43, 0x40, 0x41, 0x42])
         .map(|(action, key)| (action.to_owned(), vec![0x1d, 0x38, key]))
         .collect()
+}
+
+fn same_chord(keys: &[u16], other: &[u16]) -> bool {
+    keys.len() == other.len() && keys.iter().all(|k| other.contains(k))
+}
+
+pub fn add_panel_defaults(bindings: &mut Bindings) {
+    let mut defaults = default_bindings();
+    for action in PANELS {
+        if !bindings.contains_key(action) {
+            let mut keys = defaults.remove(action).unwrap();
+            if bindings.values().any(|other| same_chord(&keys, other)) {
+                keys.clear();
+            }
+            bindings.insert(action.into(), keys);
+        }
+    }
 }
 
 pub fn validate_bindings(bindings: &Bindings) -> Result<(), String> {
@@ -34,10 +54,7 @@ pub fn validate_bindings(bindings: &Bindings) -> Result<(), String> {
             }
         }
         for other in &ACTIONS[..index] {
-            if bindings
-                .get(*other)
-                .is_some_and(|b| b.len() == keys.len() && keys.iter().all(|k| b.contains(k)))
-            {
+            if bindings.get(*other).is_some_and(|b| same_chord(keys, b)) {
                 return Err("此组合已绑定到其他动作，请先清除原绑定".into());
             }
         }
@@ -60,7 +77,7 @@ enum Recording {
 }
 
 pub(crate) struct Matcher {
-    chords: [Vec<u16>; 3],
+    chords: [Vec<u16>; ACTIONS.len()],
     held: Vec<u16>,
     ignored: Vec<u16>,
     pending: Vec<usize>,

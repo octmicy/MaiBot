@@ -33,6 +33,7 @@ async function pageFor(t, native = true, platform = 'Win32') {
       const {method, args} = payload;
       if (command === 'pet_call') return method === 'todos' ? [] : null;
       if (command !== 'preferences_call') throw Error(command);
+      if (method === 'panel_input') return null;
       if (method === 'get' || method === 'pet_mode')
         return new Promise(resolve => window.resolveRead = resolve);
       if (window.rejectNext) { const message = window.rejectNext; window.rejectNext = ''; throw Error(message); }
@@ -43,6 +44,7 @@ async function pageFor(t, native = true, platform = 'Win32') {
       return snapshot;
     }};
     ${fs.readFileSync(path.join(root, 'renderer/bridge.js'), 'utf8')}
+    ${fs.readFileSync(path.join(root, 'renderer/panels.js'), 'utf8')}
   ` });
   return page;
 }
@@ -145,6 +147,79 @@ test('packaged settings: snapshots, recording, errors, cancel, clear and reset',
   assert.match(await row.innerText(), /G/);
   assert.deepEqual(await page.evaluate(() => calls.map(call => call.method)),
     ['get', 'game_mode', 'begin_record', 'bind', 'cancel_record', 'begin_record', 'bind', 'bind', 'reset']);
+});
+
+async function panelPage(t, gameMode = false) {
+  const page = await pageFor(t);
+  await page.setViewportSize({width: 260, height: 600});
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await page.goto(url('pet/index.html'));
+  await page.waitForFunction(() => !!window.resolveRead);
+  await page.evaluate(mode => window.resolveRead(mode), gameMode);
+  await page.waitForFunction(() => calls.some(call => call.method === 'ready'));
+  return page;
+}
+
+test('panel shortcuts: focus, drafts, completed todos, exploration and temporary game input', async t => {
+  const page = await panelPage(t, true);
+  const open = mode => notify(page, 'desktop-panel', mode);
+  const focused = id => page.waitForFunction(id => document.activeElement.id === id, id);
+  await open('explore');
+  await page.locator('#say.show').waitFor();
+  assert.match(await page.locator('#say').innerText(), /自由探索/);
+  await page.evaluate(() => window.pet.receive({type: 'exploration_state', enabled: true}));
+  await open('chat');
+  await focused('chat-input');
+  await page.keyboard.type('draft');
+  await open('todo');
+  await focused('todo-input');
+  await page.keyboard.type('task');
+  await page.locator('#todo-history').click();
+  await open('todo');
+  await focused('todo-input');
+  assert.equal(await page.locator('#todo-input').inputValue(), 'task');
+  await open('explore');
+  await focused('explore-goal');
+  await page.keyboard.type('goal');
+  await open('chat');
+  await focused('chat-input');
+  assert.equal(await page.locator('#chat-input').inputValue(), 'draft');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.querySelector('#stage').inert && calls.some(c => c.method === 'panel_input' && !c.args[0]));
+  assert.equal(await page.locator('#explore-goal').inputValue(), 'goal');
+});
+
+test('panel layout: both edges, above and below, with the pet anchor fixed', async t => {
+  const page = await panelPage(t);
+  await page.evaluate(() => window.pet.receive({type: 'exploration_state', enabled: true}));
+  for (const [x, y, side] of [[55, 168, 'below'], [205, 190, 'below'], [205, 590, 'above'], [55, 600, 'above']]) {
+    await notify(page, 'desktop-anchor', {x, y});
+    for (const mode of ['chat', 'todo', 'explore']) {
+      await notify(page, 'desktop-panel', mode);
+      await page.waitForFunction(mode => document.querySelector('#stage').dataset.mode === mode, mode);
+      const box = await page.locator('#' + mode).evaluate(el => [el.offsetLeft + el.offsetParent.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight]);
+      assert.ok(box[0] >= 12 && box[0]+box[2] <= 248 && box[1] >= 12 && box[1]+box[3] <= 588, `${mode}: ${box}`);
+      assert.equal(await page.locator('#stage').getAttribute('data-side'), side);
+      const pointsDown = await page.locator('#stage').evaluate(el =>
+        new DOMMatrix(getComputedStyle(el, '::after').transform).a > 0);
+      assert.equal(pointsDown, side === 'above');
+      const pet = await page.locator('#pet').boundingBox();
+      assert.equal(pet.x + pet.width / 2, x);
+      assert.equal(pet.y + pet.height + 24, y);
+    }
+    await page.keyboard.press('Escape');
+    await page.locator('#pet').click();
+    await page.evaluate(() => window.pet.receive({type:'notice', parts:[{kind:'text',text:'边缘气泡'.repeat(60)}]}));
+    for (const selector of ['.pet-menu', '#say', '#pet-lock']) {
+      const box = await page.locator(selector).boundingBox();
+      assert.ok(box.x >= 12 && box.x + box.width <= 248 && box.y >= 12 && box.y + box.height <= 588,
+        `${selector}: ${JSON.stringify(box)}`);
+    }
+  }
+  await page.locator('#pet-lock').click();
+  await notify(page, 'desktop-panel', 'chat');
+  await page.waitForFunction(() => document.activeElement.id === 'chat-input');
+  assert.equal(await page.locator('#stage').getAttribute('data-locked'), 'true');
 });
 
 test('pet: a newer event wins at startup, speech survives, draft and drag restore', async t => {

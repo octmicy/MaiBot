@@ -161,7 +161,9 @@ if ($GameDirectory) {
         return [DesktopPetNativeSmoke]::GetAncestor([DesktopPetNativeSmoke]::WindowFromPoint($pt),2)
     }
     function Chord($cmd) {
-        if ($cmd.settingsTitle) {
+        if ($cmd.petInput) {
+            if ([DesktopPetNativeSmoke]::GetForegroundWindow() -ne $pet) { throw 'Pet must own keyboard focus' }
+        } elseif ($cmd.settingsTitle) {
             $hwnd = [DesktopPetNativeSmoke]::GetForegroundWindow()
             $title = [Text.StringBuilder]::new(256)
             [void][DesktopPetNativeSmoke]::GetWindowText($hwnd,$title,$title.Capacity)
@@ -207,6 +209,26 @@ if ($GameDirectory) {
             $cmd = [IO.File]::ReadAllText($request) | ConvertFrom-Json
             [IO.File]::Delete($request)
             if ($cmd.op -eq 'quit') { break }
+            if ($cmd.op -eq 'dragPanel') {
+                $body = ScreenRect $cmd.body
+                if ((Hit $body) -ne $pet) { throw 'Pet must own drag start' }
+                $work = [Windows.Forms.Screen]::FromHandle($pet).WorkingArea
+                $x = $body.X + $body.Width / 2
+                $y = $body.Y + $body.Height / 2
+                [void][DesktopPetNativeSmoke]::SetCursorPos($x,$y)
+                Pump 50
+                [DesktopPetNativeSmoke]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+                try {
+                    Pump 60
+                    for ($i=1; $i -le 12; $i++) {
+                        [void][DesktopPetNativeSmoke]::SetCursorPos(
+                            $x + ($work.Left + $body.Width * .6 - $x) * $i / 12,
+                            $y + ($work.Top + $body.Height * .8 - $y) * $i / 12)
+                        Pump 35
+                    }
+                } finally { [DesktopPetNativeSmoke]::mouse_event(4,0,0,0,[UIntPtr]::Zero) }
+                Pump 150
+            }
             if ($cmd.op -eq 'chord') { Chord $cmd }
             if ($cmd.op -eq 'focusGame') { [void][DesktopPetNativeSmoke]::ForceForeground($form.Handle); Pump 150 }
             $result = @{focused=(Focused); game=$form.Handle.ToInt64(); pet=$pet.ToInt64();

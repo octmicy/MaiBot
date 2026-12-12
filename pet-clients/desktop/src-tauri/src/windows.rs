@@ -21,6 +21,9 @@ use uuid::Uuid;
 #[path = "game_window.rs"]
 mod game_window;
 
+#[cfg(windows)]
+mod panel_layout;
+
 const PET_WIDTH: f64 = 260.0;
 type WindowResult<T> = Result<T, String>;
 type HitRect = [f64; 5];
@@ -288,6 +291,9 @@ impl PetWindowController {
         let controller = Arc::new(Self {
             window: window.clone(),
             state: Mutex::new(PetState {
+                #[cfg(windows)]
+                anchor,
+                #[cfg(not(windows))]
                 anchor: area.clamp(anchor),
                 height,
                 scale: area.scale,
@@ -379,6 +385,22 @@ impl PetWindowController {
         })
     }
 
+    #[cfg(windows)]
+    fn place(&self) -> WindowResult<()> {
+        let (position, size, local) = {
+            let state = lock(&self.state)?;
+            let area = nearest_area(&state.monitors, state.anchor).ok_or("没有可用显示器")?;
+            panel_layout::viewport(area, state.anchor, state.scale)
+        };
+        native(self.window.set_position(position))?;
+        native(self.window.set_size(size))?;
+        native(self.window.eval(format!(
+            "window.dispatchEvent(new CustomEvent('desktop-anchor',{{detail:{}}}))",
+            json!(local)
+        )))
+    }
+
+    #[cfg(not(windows))]
     fn place(&self) -> WindowResult<()> {
         let (anchor, height, scale, _desktop_scale, _zoom) = {
             let state = lock(&self.state)?;
@@ -455,6 +477,8 @@ impl PetWindowController {
         }
         // Preserve freely placed anchors during ordinary use; clamp only when the display layout changes.
         state.monitors = areas;
+        #[cfg(windows)]
+        self.dirty.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -510,6 +534,7 @@ impl PetWindowController {
             // WebView2's DPR also includes Windows text size. Using only monitor DPI
             // would shrink a 260 CSS-pixel viewport (for example to 215 at 121% text size).
             state.renderer_zoom = scale / native_scale;
+            #[cfg(not(windows))]
             if state.drag.is_none() {
                 if let Some(mut area) = nearest_area(&state.monitors, state.anchor) {
                     area.scale *= state.renderer_zoom;

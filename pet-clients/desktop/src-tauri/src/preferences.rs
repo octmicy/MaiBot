@@ -21,7 +21,8 @@ impl Preferences {
                 bindings: shortcuts::default_bindings(),
             });
         };
-        let prefs: Self = serde_json::from_value(value.clone()).map_err(error)?;
+        let mut prefs: Self = serde_json::from_value(value.clone()).map_err(error)?;
+        shortcuts::add_panel_defaults(&mut prefs.bindings);
         shortcuts::validate_bindings(&prefs.bindings)?;
         Ok(prefs)
     }
@@ -114,7 +115,7 @@ fn open(app: &AppHandle) -> Result<(), String> {
             window
         }
         None => {
-            let window = local_window(app, "settings", "桌宠设置", 460.0, 440.0)?;
+            let window = local_window(app, "settings", "桌宠设置", 460.0, 590.0)?;
             let handle = app.clone();
             window.on_window_event(move |event| {
                 if matches!(event, tauri::WindowEvent::Destroyed) {
@@ -201,6 +202,31 @@ pub(super) async fn preferences_call(
         local(&window, "pet")?;
         return Ok(json!(game_mode(window.app_handle())?));
     }
+    if method == "panel_input" {
+        local(&window, "pet")?;
+        let active = args
+            .first()
+            .and_then(Value::as_bool)
+            .ok_or("缺少输入状态")?;
+        let _guard = CHANGES.lock().await;
+        let app = window.app_handle();
+        if game_mode(app)? {
+            let pet = app
+                .state::<Shared>()
+                .lock()
+                .unwrap()
+                .pet
+                .clone()
+                .ok_or("桌宠已关闭")?;
+            pet.set_game_mode(!active)?;
+        }
+        if active {
+            // Reactivating the top-level HWND alone can leave WebView2 without keyboard input.
+            window.set_focus().map_err(error)?;
+            window.as_ref().set_focus().map_err(error)?;
+        }
+        return Ok(Value::Null);
+    }
     local(&window, "settings")?;
     update(window.app_handle(), &method, &args).await
 }
@@ -217,9 +243,14 @@ pub(super) fn dispatch(app: AppHandle, action: String) {
                     update(&app, "toggle_mode", &[]).await?;
                     Ok(())
                 }
-                shortcuts::VISIBILITY => {
+                id if id == shortcuts::VISIBILITY || shortcuts::PANELS.contains(&id) => {
                     let guard = CHANGES.lock().await;
                     let pet = app.get_webview_window("pet").ok_or("桌宠尚未打开")?;
+                    let panel = id != shortcuts::VISIBILITY;
+                    let visible = pet.is_visible().map_err(error)?;
+                    if panel && visible {
+                        return notify(&pet, "desktop-panel", &json!(id));
+                    }
                     let session = app
                         .state::<Shared>()
                         .lock()
@@ -227,12 +258,11 @@ pub(super) fn dispatch(app: AppHandle, action: String) {
                         .session
                         .clone()
                         .ok_or("桌宠未连接")?;
-                    let (request, receiver) = crate::queue_pet_visibility(
-                        &app,
-                        &session,
-                        !pet.is_visible().map_err(error)?,
-                    )
-                    .await?;
+                    let (request, receiver) =
+                        crate::queue_pet_visibility(&app, &session, !visible).await?;
+                    if panel {
+                        notify(&pet, "desktop-panel", &json!(id))?;
+                    }
                     // A hidden WebView may not acknowledge until shown. Only the
                     // native change and the ordered notification need the lock.
                     drop(guard);
@@ -263,6 +293,17 @@ pub(super) fn dispatch(app: AppHandle, action: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn panel_defaults_preserve_custom_and_cleared_bindings() {
+        let prefs = Preferences::read(&json!({"desktopPreferences":{"gameMode":true,
+            "bindings":{"visibility":[64,29,56],"todo":[]}}}))
+        .unwrap();
+        assert_eq!(prefs.bindings["visibility"], [64, 29, 56]);
+        assert!(prefs.bindings["chat"].is_empty());
+        assert!(prefs.bindings["todo"].is_empty());
+        assert_eq!(prefs.bindings["explore"], [29, 56, 66]);
+    }
+
     #[test]
     fn local_preferences_default_only_when_absent() {
         let old = json!({"clients":{}});

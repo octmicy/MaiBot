@@ -50,6 +50,64 @@ async function pageFor(t, native = true, platform = 'Win32') {
 const notify = (page, type, detail) => page.evaluate(([name, data]) =>
   dispatchEvent(new CustomEvent(name, {detail: data})), [type, detail]);
 
+test('orange sprout: a delayed native region covers the next fish-hug frames and leaves margins clear', async t => {
+  const dir = path.resolve(root, '../../src/desktop_pet/presets/orange_sprout');
+  const skin = JSON.parse(fs.readFileSync(path.join(dir, 'skin.json'), 'utf8'));
+  const animation = skin.animations['fish-hug'];
+  animation.duration_ms = animation.sequence.reduce((ms, frame) => ms + frame.duration_ms, 0);
+  skin.animations.pose = {sequence: [{...animation.sequence[14], duration_ms: 1000}], duration_ms: 1000};
+  skin.events.click = 'pose';
+  skin.states.idle = 'fish-hug';
+  skin.resources = {'fish-hug-1.webp': 'data:image/webp;base64,' + fs.readFileSync(path.join(dir, 'fish-hug-1.webp')).toString('base64')};
+  const page = await pageFor(t, false);
+  await page.addInitScript(() => {
+    let now = 0;
+    performance.now = () => now;
+    window.requestAnimationFrame = fn => { window.tick = time => { now = time; fn(time); }; };
+  });
+  await page.goto(url('pet/index.html'));
+  const result = await page.evaluate(async skin => {
+    await window.petSkin.install(skin);
+    const canvas = document.getElementById('skin-canvas');
+    const {width, height} = canvas;
+    const ctx = canvas.getContext('2d');
+    const regionMask = () => {
+      const mask = new Uint8Array(width * height);
+      for (const [x, y, w, h] of window.petSkin.hitRegion()) {
+        for (let row = y; row < y + h; row++) {
+          const start = row * width + x;
+          if (mask.subarray(start, start + w).includes(1)) throw Error('overlapping native rectangles');
+          mask.fill(1, start, start + w);
+        }
+      }
+      return mask;
+    };
+    const regions = [];
+    let clipped = 0, marginHits = 0;
+    for (let frame = 0; frame < skin.animations['fish-hug'].sequence.length + 3; frame++) {
+      window.tick(frame * 50);
+      const mask = regionMask();
+      regions.push(mask);
+      if (regions.length > 4) regions.shift();
+      const pixels = ctx.getImageData(0, 0, width, height).data;
+      for (let i = 0; i < mask.length; i++) {
+        if (pixels[i * 4 + 3] >= 128 && regions.some(region => !region[i])) clipped++;
+        if (mask[i] && (i % width < 4 || i % width >= width - 4)) marginHits++;
+      }
+    }
+    window.tick(2500);
+    const old = ctx.getImageData(0, 0, width, height).data;
+    window.petSkin.event('click');
+    window.tick(2500);
+    const fading = regionMask();
+    window.tick(2680);
+    const settled = regionMask();
+    const oldOnly = fading.some((hit, i) => hit && !settled[i] && old[i * 4 + 3] >= 128);
+    return {clipped, marginHits, oldOnly};
+  }, skin);
+  assert.deepEqual(result, {clipped: 0, marginHits: 0, oldOnly: true});
+});
+
 test('packaged settings: snapshots, recording, errors, cancel, clear and reset', async t => {
   const page = await pageFor(t);
   await page.goto(url('settings/settings.html'));

@@ -719,7 +719,7 @@
   let regionTimer = 0;
   let regionDirty = false;
   let lastRegionSentAt = 0;
-  const REGION_INTERVAL_MS = 100;
+  const REGION_INTERVAL_MS = window.petSkin.regionIntervalMs;
   // 用不受 transform 影响的布局盒计算，弹出动画进行中也按最终大小放行点击。
   function layoutBox(el) {
     if (el instanceof SVGElement || el === say || el.id === "chat") {
